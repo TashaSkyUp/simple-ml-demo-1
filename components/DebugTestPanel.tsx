@@ -155,13 +155,13 @@ export const DebugTestPanel: React.FC = () => {
       };
 
       // Test with small data
-      const smallDataSaved = safeLocalStorageSet(
+      safeLocalStorageSet(
         "debug-test-small",
         mockTrainingData,
       );
 
       // Test with large data
-      const largeDataSaved = safeLocalStorageSet("debug-test-large", largeData);
+      safeLocalStorageSet("debug-test-large", largeData);
 
       // Clean up test data
       localStorage.removeItem("debug-test-small");

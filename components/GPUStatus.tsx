@@ -75,24 +75,11 @@ export const GPUStatus: React.FC<GPUStatusProps> = ({
   useEffect(() => {
     const detectGPUInfo = async () => {
       try {
-        await tf.ready();
+        if (!tf.getBackend()) return;
 
         const backend = tf.getBackend();
         const isGPUAccelerated = backend === "webgl" || backend === "webgpu";
 
-        // Check WebGPU capabilities
-        let webgpuSupported = false;
-        if (navigator.gpu) {
-          try {
-            const adapter = await navigator.gpu.requestAdapter();
-            webgpuSupported = !!adapter;
-            console.log(" WebGPU adapter detected:", !!adapter);
-          } catch (error) {
-            console.warn("WebGPU detection failed:", error);
-          }
-        } else {
-          console.log("Error: navigator.gpu not available");
-        }
 
         let gpuVendor: string | undefined;
         let gpuRenderer: string | undefined;
@@ -162,18 +149,14 @@ export const GPUStatus: React.FC<GPUStatusProps> = ({
 
     // Update memory info periodically
     const interval = setInterval(() => {
-      if (gpuInfo) {
-        setGpuInfo((prev) =>
-          prev
-            ? {
-                ...prev,
-                memoryInfo: tf.memory(),
-              }
-            : null,
-        );
-      }
-    }, 2000);
+      const backend = tf.getBackend();
+      if (!backend) return;
+      setGpuInfo(prev => ({
+        ...prev, backend, memoryInfo: tf.memory(),
+        isGPUAccelerated: backend === "webgpu" || backend === "webgl",
+      }));
 
+    }, 2000);
     return () => clearInterval(interval);
   }, []);
 

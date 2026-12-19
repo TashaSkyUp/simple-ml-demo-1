@@ -176,14 +176,14 @@ export const TrainingControls: React.FC<TrainingControlsProps> = ({
       </div>
       <div className="grid grid-cols-2 gap-2 mt-2">
         <button
-          onClick={onSaveSession}
+          disabled={status === "training"} onClick={onSaveSession}
           className="w-full flex justify-center items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded transition-colors text-base focus:outline-none focus:ring-2 focus:ring-blue-400"
           aria-label="Save complete session (architecture, training data, and trained weights) to a JSON file"
         >
           Save Session
         </button>
         <button
-          onClick={onLoadSession}
+          disabled={status === "training"} onClick={onLoadSession}
           className="w-full flex justify-center items-center gap-2 bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 rounded transition-colors text-base focus:outline-none focus:ring-2 focus:ring-purple-400"
           aria-label="Load complete session (architecture, training data, and trained weights) from a JSON file"
         >
@@ -225,12 +225,12 @@ export const TrainingControls: React.FC<TrainingControlsProps> = ({
                     </span>
                   ) : (
                     <span className="flex items-center justify-center gap-2">
-                      🚀 <strong>GPU Main Thread</strong> (fast, pausable)
+                      🚀 <strong>{trainingMode}</strong> (fast, pausable)
                     </span>
                   )}
                 </div>
                 <div className="text-xs opacity-75 mt-1">
-                  Switch tabs to see automatic backend switching
+                  Training stays on this backend until completion.
                 </div>
               </div>
             )}

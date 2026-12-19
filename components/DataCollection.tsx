@@ -185,6 +185,14 @@ export const DataCollection: React.FC<DataCollectionProps> = ({
   );
 
   const handleAddData = (label: 0 | 1) => {
+    if (inputMode === "draw") {
+      const canvas = canvasRef.current!;
+      const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      const grid = imageDataToRGBGrid(pixels, 28, 28);
+      if (!grid.flat(2).some(v => v > 0)) return alert("Draw a sample first.");
+      addGridData(grid, label);
+      return;
+    }
     if (lastCapturedData) {
       const originalGrid = lastCapturedData;
       const isEmpty = originalGrid.flat(2).every((pixel) => pixel < 0.01);
@@ -229,7 +237,7 @@ export const DataCollection: React.FC<DataCollectionProps> = ({
         </div>
       </div>
 
-      {/* Camera Section */}
+      <p>Samples stay in this browser and are included in session files. Clear All Samples removes stored samples.</p>
       {inputMode === "camera" && (
         <div className="mb-6">
           <h3 className="text-lg font-semibold mb-3 text-gray-300">
@@ -298,13 +306,30 @@ export const DataCollection: React.FC<DataCollectionProps> = ({
       {inputMode === "draw" && (
         <div>
           <h3 className="text-lg font-semibold mb-2 text-gray-300">
-            Drawing & Generation Canvas
+            Drawing Canvas
           </h3>
           <div className="flex flex-col items-center mb-4">
             {" "}
             {/* Reduced mb for AI section */}
             <canvas
               ref={canvasRef}
+              onPointerDown={e => {
+                const canvas = e.currentTarget;
+                canvas.setPointerCapture(e.pointerId);
+                const ctx = canvas.getContext("2d")!;
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 16;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.moveTo(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+              }}
+              onPointerMove={e => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                const ctx = e.currentTarget.getContext("2d")!;
+                ctx.lineTo(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+                ctx.stroke();
+              }}
+              onPointerUp={handleDrawingPredict}
               width={280}
               height={280}
               className="bg-gray-900 rounded-lg shadow-inner cursor-crosshair touch-none border-2 border-gray-700 w-[280px] h-[280px]"

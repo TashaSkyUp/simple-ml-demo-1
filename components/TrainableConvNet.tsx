@@ -91,7 +91,9 @@ export const TrainableConvNet: React.FC = () => {
       return [];
     }
   });
-  const [numEpochs, setNumEpochs] = useState<number>(10); // Reduced default for faster TF.js iteration
+  const [numEpochs, setNumEpochs] = useState(10);
+  const [background, setBackground] = useState(false);
+  const [pending, setPending] = useState<AppSessionData | null>(null);
   const [learningRate, setLearningRate] = useState<number>(0.001); // Common default for Adam
   const [batchSize, setBatchSize] = useState<number>(8);
 
@@ -184,6 +186,7 @@ export const TrainableConvNet: React.FC = () => {
     loadModelWeights,
     setEpochsRun,
     setLossHistory,
+    workerStatus,
     isUsingWorker: isUsingBackgroundWorker,
     isHybridTraining,
     trainingMode,
@@ -336,7 +339,8 @@ export const TrainableConvNet: React.FC = () => {
       alert("Please add training examples for both class '0' and class '1'.");
       return;
     }
-    await startTraining(trainingData, numEpochs, batchSize);
+    if (background && workerStatus !== "ready") return alert("Worker is not ready yet.");
+    await startTraining(trainingData, numEpochs, batchSize, background);
   };
 
   const handleClearTrainingData = () => {
@@ -372,9 +376,7 @@ export const TrainableConvNet: React.FC = () => {
       (tfStatus === "success" || tfStatus === "ready") &&
       trainingData.length > 0
     ) {
-      const randomIndex = Math.floor(Math.random() * trainingData.length);
-      const randomSampleGrid = trainingData[randomIndex].grid;
-      runPrediction(randomSampleGrid);
+      if (!pending) runPrediction(trainingData[0].grid);
     } else if (
       (tfStatus === "success" || tfStatus === "ready") &&
       trainingData.length === 0
@@ -382,7 +384,7 @@ export const TrainableConvNet: React.FC = () => {
       // If model is ready but no data, predict on an empty grid (e.g. from data collection canvas)
       // This is typically handled by the onDrawEnd of useDrawingCanvas in DataCollection
     }
-  }, [tfStatus, trainingData, runPrediction]);
+  }, [tfStatus, trainingData, runPrediction, pending]);
 
   // Initial model initialization and prediction on mount/architecture change
   useEffect(() => {
@@ -421,6 +423,27 @@ export const TrainableConvNet: React.FC = () => {
   };
   const mappedStatusForTrainingControls = getTrainingControlsStatus(tfStatus);
 
+  useEffect(() => {
+    if (!pending || pending.layers !== layers) return;
+    if (tfStatus === "error") {
+      setPending(null);
+      alert("Unable to build the saved architecture.");
+      return;
+    }
+    if (tfStatus !== "ready" || !model) return;
+    setPending(null);
+    const restore = async () => {
+      if (pending.modelWeights?.length && !await loadModelWeights(pending.modelWeights)) {
+        alert("Could not restore weights. Check the saved architecture.");
+        return;
+      }
+      setEpochsRun(pending.epochsRun ?? 0);
+      setLossHistory(pending.lossHistory ?? []);
+      alert(pending.modelWeights?.length ? "Session and trained weights restored." : "Session loaded without weights.");
+    };
+    void restore();
+  }, [pending, layers, tfStatus, model, loadModelWeights, setEpochsRun, setLossHistory]);
+
   const handleSaveSession = async () => {
     const saveButton = document.querySelector(
       '[aria-label="Save complete session (architecture, training data, and trained weights) to a JSON file"]',
@@ -437,9 +460,7 @@ export const TrainableConvNet: React.FC = () => {
       const weights = await saveModelWeights();
 
       if (weights === null && epochsRun > 0) {
-        console.warn(
-          "Failed to save model weights, but continuing with session save",
-        );
+        throw new Error("Could not export trained weights.");
       }
 
       const sessionData: AppSessionData = {
@@ -507,79 +528,16 @@ export const TrainableConvNet: React.FC = () => {
                 Array.isArray(parsedData.layers) &&
                 Array.isArray(parsedData.trainingData)
               ) {
-                // First, reset the model to ensure clean state
-                resetModelTrainingState();
-
-                // Load architecture and training data
+                if (!parsedData.trainingData.every(d => [0,1].includes(d.label) &&
+                  d.grid?.length === 28 && d.grid.every(row => row.length === 28 &&
+                    row.every(pixel => pixel.length === 3 && pixel.every(Number.isFinite)))) ||
+                  !parsedData.layers.every(layer => Object.values(LayerType).includes(layer.type)))
+                  throw new Error("Unsupported session format");
+                await resetModelTrainingState();
                 setLayers(parsedData.layers);
                 setTrainingData(parsedData.trainingData);
-
-                // Restore training state immediately
-                if (parsedData.epochsRun) {
-                  setEpochsRun(parsedData.epochsRun);
-                }
-                if (
-                  parsedData.lossHistory &&
-                  Array.isArray(parsedData.lossHistory)
-                ) {
-                  setLossHistory(parsedData.lossHistory);
-                }
-
-                let message = `Session loaded successfully!\n• Architecture: ${parsedData.layers.length} layers\n• Training data: ${parsedData.trainingData.length} samples`;
-
-                // Handle model weights loading with proper timing
-                if (
-                  parsedData.modelWeights &&
-                  parsedData.modelWeights.length > 0
-                ) {
-                  // Wait for model to be ready, then load weights
-                  const waitForModelAndLoadWeights = async () => {
-                    let attempts = 0;
-                    const maxAttempts = 50; // 5 seconds max wait
-
-                    while (attempts < maxAttempts) {
-                      if (tfStatus === "ready") {
-                        try {
-                          const success = await loadModelWeights(
-                            parsedData.modelWeights,
-                          );
-                          if (success) {
-                            message += `\n• Trained weights: Restored (${parsedData.modelWeights.length} layers)`;
-                            if (parsedData.epochsRun) {
-                              message += `\n• Previous training: ${parsedData.epochsRun} epochs`;
-                            }
-                            alert(message);
-                            return;
-                          } else {
-                            message +=
-                              "\n• Trained weights: Failed to restore (using random weights)";
-                            alert(message);
-                            return;
-                          }
-                        } catch (error) {
-                          console.error("Error loading weights:", error);
-                          message +=
-                            "\n• Trained weights: Error during restore (using random weights)";
-                          alert(message);
-                          return;
-                        }
-                      }
-                      await new Promise((resolve) => setTimeout(resolve, 100));
-                      attempts++;
-                    }
-
-                    // Timeout reached
-                    message +=
-                      "\n• Trained weights: Model not ready, using random weights";
-                    alert(message);
-                  };
-
-                  waitForModelAndLoadWeights();
-                } else {
-                  message +=
-                    "\n• Trained weights: None found (using random weights)";
-                  alert(message);
-                }
+                setBatchSize(Math.max(1, Math.min(batchSize, parsedData.trainingData.length)));
+                setPending(parsedData);
               } else {
                 throw new Error("Invalid session file structure.");
               }
@@ -633,6 +591,12 @@ export const TrainableConvNet: React.FC = () => {
         </div>
       ),
       content: (
+        <>
+        <output className="block" aria-label="Last prediction">
+          {prediction.label === "?" ? "Waiting for prediction" : `Class ${prediction.label} · ${(100 * prediction.confidence).toFixed(4)}%`}
+        </output>
+        <label><input type="checkbox" checked={background} disabled={tfStatus === "training" || workerStatus !== "ready"}
+          onChange={e => setBackground(e.target.checked)} /> Train in a CPU worker when available</label>
         <TrainingTab
           // Architecture props
           layers={layers}
@@ -678,7 +642,7 @@ export const TrainableConvNet: React.FC = () => {
           // Sections state
           isSectionOpen={isSectionOpen}
           toggleSection={toggleSection}
-        />
+        /></>
       ),
     },
     {

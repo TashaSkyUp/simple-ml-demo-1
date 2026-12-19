@@ -12,7 +12,6 @@ import type {
   ActivationLayerConfig,
   DropoutLayerConfig,
   DenseLayerConfig,
-  FlattenLayerConfig,
   ReshapeLayerConfig,
 } from "../types";
 import {
@@ -50,77 +49,6 @@ interface TrainingWorkerResponse {
   };
 }
 
-// Backend performance comparison
-const compareBackendPerformance = async (): Promise<{
-  webglSpeed: number;
-  cpuSpeed: number;
-  webgpuSpeed: number;
-  recommendation: string;
-}> => {
-  console.log("🏁 Running backend performance comparison...");
-
-  const testOp = async (backend: string): Promise<number> => {
-    try {
-      await tf.setBackend(backend);
-      await tf.ready();
-
-      // Small model test (realistic for this app)
-      const iterations = 20;
-      const startTime = performance.now();
-
-      for (let i = 0; i < iterations; i++) {
-        const a = tf.randomNormal([28, 28, 1]);
-        const conv = tf.conv2d(
-          a.expandDims(0) as tf.Tensor4D,
-          tf.randomNormal([3, 3, 1, 8]) as tf.Tensor4D,
-          1,
-          "same",
-        );
-        const pool = tf.maxPool(conv, 2, 2, "valid");
-        await pool.data();
-        a.dispose();
-        conv.dispose();
-        pool.dispose();
-      }
-
-      const endTime = performance.now();
-      return iterations / ((endTime - startTime) / 1000);
-    } catch (error) {
-      console.warn(`Backend ${backend} test failed:`, error);
-      return 0;
-    }
-  };
-
-  const webgpuSpeed = await testOp("webgpu");
-  const webglSpeed = await testOp("webgl");
-  const cpuSpeed = await testOp("cpu");
-
-  // Find the fastest backend
-  const backends = [
-    { name: "webgpu", speed: webgpuSpeed },
-    { name: "webgl", speed: webglSpeed },
-    { name: "cpu", speed: cpuSpeed },
-  ].filter((b) => b.speed > 0);
-
-  const fastest = backends.reduce((prev, current) =>
-    current.speed > prev.speed ? current : prev,
-  );
-
-  let recommendation = fastest.name;
-
-  if (fastest.name === "webgpu") {
-    console.log(` WebGPU is fastest at ${fastest.speed.toFixed(1)} ops/sec`);
-  } else if (fastest.name === "webgl") {
-    const ratio = webglSpeed / cpuSpeed;
-    console.log(` WebGL is ${ratio.toFixed(1)}x faster - using GPU`);
-  } else {
-    const webglRatio = cpuSpeed / (webglSpeed || 1);
-    console.log(` CPU is ${webglRatio.toFixed(1)}x faster - using CPU`);
-  }
-
-  return { webglSpeed, cpuSpeed, webgpuSpeed, recommendation };
-};
-
 // Enhanced GPU acceleration setup
 const initializeGPUAcceleration = async () => {
   await tf.ready();
@@ -136,7 +64,7 @@ const initializeGPUAcceleration = async () => {
 
   // Check WebGPU availability
   try {
-    if (typeof navigator !== "undefined" && "gpu" in navigator) {
+    if (typeof navigator !== "undefined" && navigator.gpu) {
       availability.webgpu = true;
       console.log(`Success WEBGPU: Available`);
     } else {
@@ -369,15 +297,7 @@ export const useTFModel = ({
   const [isUsingBackgroundWorker, setIsUsingBackgroundWorker] =
     useState<boolean>(false);
   const isUsingBackgroundWorkerRef = useRef<boolean>(false);
-  const [isPageVisible, setIsPageVisible] = useState<boolean>(true);
   const [isHybridTraining, setIsHybridTraining] = useState<boolean>(false);
-  const [hybridTrainingState, setHybridTrainingState] = useState<{
-    totalEpochs: number;
-    currentEpoch: number;
-    trainingData: TrainingDataPoint[];
-    batchSize: number;
-    isActive: boolean;
-  } | null>(null);
   const [gpuBenchmark, setGpuBenchmark] = useState<{
     opsPerSecond: number;
     isRunning: boolean;
@@ -527,6 +447,7 @@ export const useTFModel = ({
 
   useEffect(() => {
     // Handles changes to layers config
+    if (currentLayersConfigRef.current === initialLayers) return;
     currentLayersConfigRef.current = initialLayers;
     setStatus("architecture-changed");
     // No modelRef.current.dispose() here; buildAndCompileModel will handle it.
@@ -700,6 +621,7 @@ export const useTFModel = ({
     }
   }, []);
 
+  const initializing = useRef(false);
   const initializeModel = useCallback(async () => {
     if (
       status === "building" ||
@@ -708,6 +630,9 @@ export const useTFModel = ({
     )
       return modelRef.current;
 
+    if (initializing.current) return null;
+    initializing.current = true;
+    try {
     setStatus("initializing");
 
     // Initialize GPU acceleration if not already done
@@ -733,6 +658,7 @@ export const useTFModel = ({
     }
 
     return await buildAndCompileModel();
+    } finally { initializing.current = false; }
   }, [buildAndCompileModel, status]);
 
   const generateLiveLayerOutputs = useCallback(
@@ -845,7 +771,7 @@ export const useTFModel = ({
           // tempMultiOutputModel is based on shared layers, so if original is stale, this is too.
           // Disposing tempMultiOutputModel here is safe as it doesn't own layers exclusively if modelInstanceForThisCall is valid.
           // If modelInstanceForThisCall is already disposed, its layers are gone, so tempMultiOutputModel is also effectively gone.
-          if (tempMultiOutputModel) tempMultiOutputModel.dispose();
+
           return outputs;
         }
 
@@ -976,21 +902,8 @@ export const useTFModel = ({
 
   const runPrediction = useCallback(
     async (grid: number[][] | number[][][]) => {
-      let activeModel = modelRef.current;
-      if (
-        !activeModel ||
-        status === "architecture-changed" ||
-        status === "uninitialized" ||
-        status === "error"
-      ) {
-        activeModel = await initializeModel();
-        if (!activeModel) {
-          setPrediction({ label: "?", confidence: 0 });
-          setLiveLayerOutputs([]);
-          return;
-        }
-      }
-
+      const activeModel = modelRef.current;
+      if (!activeModel || !["ready", "success", "training"].includes(status)) return;
       if (
         status === "building" ||
         status === "compiling" ||
@@ -1004,13 +917,13 @@ export const useTFModel = ({
       let inputTensor: tf.Tensor;
       if (Array.isArray(grid[0][0])) {
         // RGB input: grid is number[][][]
-        inputTensor = tf.tensor(grid, [28, 28, 3], "float32").expandDims(0);
+        inputTensor = tf.tensor([grid], [1, 28, 28, 3], "float32");
       } else {
         // Grayscale input: grid is number[][], convert to RGB by duplicating channels
         const rgbGrid = (grid as number[][]).map((row) =>
           row.map((val) => [val, val, val]),
         );
-        inputTensor = tf.tensor(rgbGrid, [28, 28, 3], "float32").expandDims(0);
+        inputTensor = tf.tensor([rgbGrid], [1, 28, 28, 3], "float32");
       }
       try {
         if (!activeModel) {
@@ -1035,7 +948,7 @@ export const useTFModel = ({
             "Prediction failed, likely due to a disposed layer. Model may be resetting.",
           );
           setPrediction({ label: "ERR", confidence: 0 });
-          if (status !== "error" && status !== "architecture-changed")
+          if (modelRef.current === activeModel)
             setStatus("error");
         } else {
           setPrediction({ label: "ERR", confidence: 0 });
@@ -1072,17 +985,15 @@ export const useTFModel = ({
       );
 
       // Set up message handler
-      workerRef.current.onmessage = (
+      workerRef.current.onmessage = async (
         event: MessageEvent<TrainingWorkerResponse>,
       ) => {
         const { type, payload } = event.data;
-
+        if (!payload) return;
         switch (type) {
           case "MODEL_READY":
             console.log("Success Training worker model ready");
             setWorkerStatus("ready");
-            setIsUsingBackgroundWorker(true);
-            isUsingBackgroundWorkerRef.current = true;
             break;
 
           case "TRAINING_PROGRESS":
@@ -1099,17 +1010,19 @@ export const useTFModel = ({
           case "TRAINING_COMPLETE":
             console.log("Complete Training completed in worker");
             if (payload && Array.isArray(payload.modelWeights)) {
-              loadModelWeights(payload.modelWeights);
+              if (!await loadModelWeights(payload.modelWeights)) {
+                setStatus("error");
+                return;
+              }
             }
             setStatus("success");
             setIsUsingBackgroundWorker(false);
             isUsingBackgroundWorkerRef.current = false;
             setIsHybridTraining(false);
-            setHybridTrainingState(null);
             break;
 
           case "PREDICTION_RESULT":
-            setPrediction(payload);
+            setPrediction({label: payload.label, confidence: payload.confidence});
             break;
 
           case "TRAINING_ERROR":
@@ -1124,6 +1037,7 @@ export const useTFModel = ({
       // Handle worker errors
       workerRef.current.onerror = (error) => {
         console.error("Error Worker error:", error);
+        if (isUsingBackgroundWorkerRef.current) setStatus("error");
         setWorkerStatus("error");
         setIsUsingBackgroundWorker(false);
         isUsingBackgroundWorkerRef.current = false;
@@ -1156,45 +1070,6 @@ export const useTFModel = ({
     }
   }, [useWebWorker]);
 
-  const startTrainingLogic = useCallback(
-    async (
-      trainingData: TrainingDataPoint[],
-      numEpochsToRun: number,
-      batchSize: number,
-    ) => {
-      // Start hybrid training mode
-      setIsHybridTraining(true);
-      setHybridTrainingState({
-        totalEpochs: numEpochsToRun,
-        currentEpoch: 0,
-        trainingData,
-        batchSize,
-        isActive: true,
-      });
-
-      console.log("🔀 Starting hybrid GPU/CPU training", {
-        pageVisible: isPageVisible,
-        useWebWorker,
-        workerReady: workerStatus === "ready",
-      });
-
-      // Start with appropriate method based on tab visibility
-      if (isPageVisible) {
-        return startMainThreadTraining(trainingData, numEpochsToRun, batchSize);
-      } else if (
-        useWebWorker &&
-        workerRef.current &&
-        workerStatus === "ready"
-      ) {
-        return startWorkerTraining(trainingData, numEpochsToRun, batchSize);
-      } else {
-        // Fallback to main thread if worker not available
-        return startMainThreadTraining(trainingData, numEpochsToRun, batchSize);
-      }
-    },
-    [isPageVisible, useWebWorker, workerStatus],
-  );
-
   const startWorkerTraining = useCallback(
     async (
       trainingData: TrainingDataPoint[],
@@ -1213,6 +1088,8 @@ export const useTFModel = ({
         type: "START_TRAINING",
         payload: {
           trainingData,
+          layers: currentLayersConfigRef.current,
+          modelWeights: await saveModelWeights(),
           numEpochs: numEpochsToRun,
           batchSize,
           learningRate: currentLearningRateRef.current,
@@ -1379,7 +1256,7 @@ export const useTFModel = ({
 
               if (trainingData.length > 0 && modelRef.current) {
                 await runPrediction(
-                  trainingData[Math.floor(Math.random() * trainingData.length)]
+                  trainingData[0]
                     .grid,
                 );
               }
@@ -1403,69 +1280,18 @@ export const useTFModel = ({
     [initializeModel, status, runPrediction],
   );
 
-  const switchToWorkerTraining = useCallback(async () => {
-    if (!hybridTrainingState || !hybridTrainingState.isActive) return;
-    if (!useWebWorker || !workerRef.current || workerStatus !== "ready") return;
-    if (isUsingBackgroundWorkerRef.current || status !== "training") return; // Already using worker or not training
-
-    console.log(
-      "🔀 Switching to CPU worker training (tab hidden) - Training will continue in background",
-    );
-
-    // Calculate remaining epochs
-    const remainingEpochs = hybridTrainingState.totalEpochs - epochsRun;
-    if (remainingEpochs <= 0) return;
-
-    // Add delay to ensure any previous transitions complete
-    setTimeout(async () => {
-      if (!hybridTrainingState?.isActive || isUsingBackgroundWorkerRef.current)
-        return;
-      await startWorkerTraining(
-        hybridTrainingState.trainingData,
-        remainingEpochs,
-        hybridTrainingState.batchSize,
-      );
-    }, 300);
-  }, [
-    hybridTrainingState,
-    useWebWorker,
-    workerStatus,
-    epochsRun,
-    startWorkerTraining,
-  ]);
-
-  const switchToMainThreadTraining = useCallback(async () => {
-    if (!hybridTrainingState || !hybridTrainingState.isActive) return;
-    if (!isUsingBackgroundWorkerRef.current || status !== "training") return; // Already using main thread or not training
-
-    console.log(
-      "🔀 Switching to GPU main thread training (tab visible) - Training will be faster now",
-    );
-
-    // Stop worker training with proper wait
-    if (workerRef.current) {
-      const message: TrainingWorkerMessage = { type: "STOP_TRAINING" };
-      workerRef.current.postMessage(message);
-      setIsUsingBackgroundWorker(false);
-      isUsingBackgroundWorkerRef.current = false;
+  // One owner per fit preserves Adam state across visibility changes.
+  const startTrainingLogic = async (data: TrainingDataPoint[], epochs: number, batch: number, background = false) => {
+    if (status !== "ready" && status !== "success") return;
+    setIsHybridTraining(true);
+    if (background && workerStatus === "ready" && workerRef.current) {
+      setLossHistory([]);
+      setEpochsRun(0);
+      await startWorkerTraining(data, epochs, batch);
+    } else {
+      await startMainThreadTraining(data, epochs, batch);
     }
-
-    // Calculate remaining epochs
-    const remainingEpochs = hybridTrainingState.totalEpochs - epochsRun;
-    if (remainingEpochs <= 0) return;
-
-    // Longer delay to ensure worker fully stops
-    setTimeout(async () => {
-      if (!hybridTrainingState?.isActive || isUsingBackgroundWorkerRef.current)
-        return;
-      await startMainThreadTraining(
-        hybridTrainingState.trainingData,
-        remainingEpochs,
-        hybridTrainingState.batchSize,
-      );
-    }, 500);
-  }, [hybridTrainingState, epochsRun, startMainThreadTraining, status]);
-
+  };
   const resetModelTrainingState = useCallback(async () => {
     // Clean up worker (only if it exists and isn't already being disposed)
     if (workerRef.current && workerStatus !== "uninitialized") {
@@ -1494,7 +1320,6 @@ export const useTFModel = ({
     setLossHistory([]);
     setEpochsRun(0);
     setIsHybridTraining(false);
-    setHybridTrainingState(null);
   }, [workerStatus]);
 
   // Save model weights to a serializable format
@@ -1516,8 +1341,6 @@ export const useTFModel = ({
         }),
       );
 
-      // Dispose of the weight tensors to free memory
-      weights.forEach((weight) => weight.dispose());
 
       return weightsData;
     } catch (error) {
@@ -1541,7 +1364,11 @@ export const useTFModel = ({
         });
 
         // Set the weights on the model
-        modelRef.current.setWeights(weightTensors);
+        try {
+          modelRef.current.setWeights(weightTensors);
+        } finally {
+          tf.dispose(weightTensors);
+        }
 
         console.log("Model weights loaded successfully");
         return true;
@@ -1553,11 +1380,6 @@ export const useTFModel = ({
     [],
   );
 
-  useEffect(() => {
-    if (status === "uninitialized") {
-      initializeModel();
-    }
-  }, [status, initializeModel]);
 
   // Initialize worker when model is ready
   useEffect(() => {
@@ -1582,54 +1404,10 @@ export const useTFModel = ({
     };
   }, []);
 
-  // Page Visibility API for hybrid training with debouncing
-  useEffect(() => {
-    let switchTimeout: NodeJS.Timeout;
-
-    const handleVisibilityChange = () => {
-      const visible = !document.hidden;
-      setIsPageVisible(visible);
-
-      if (!isHybridTraining || !hybridTrainingState?.isActive) return;
-
-      // Clear any pending switches to avoid race conditions
-      if (switchTimeout) clearTimeout(switchTimeout);
-
-      // Debounce the switch to prevent rapid toggling
-      switchTimeout = setTimeout(() => {
-        if (visible) {
-          // Tab became visible - switch to GPU if currently using worker
-          console.log(
-            "👁️ Tab became visible - preparing to switch to GPU training...",
-          );
-          switchToMainThreadTraining();
-        } else {
-          // Tab became hidden - switch to worker if currently using main thread
-          console.log(
-            "🫥 Tab became hidden - preparing to switch to CPU worker training...",
-          );
-          switchToWorkerTraining();
-        }
-      }, 200);
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (switchTimeout) clearTimeout(switchTimeout);
-    };
-  }, [
-    isHybridTraining,
-    hybridTrainingState,
-    switchToMainThreadTraining,
-    switchToWorkerTraining,
-  ]);
-
   // Update hybrid training state when training completes
   useEffect(() => {
     if (status === "success" || status === "error") {
       setIsHybridTraining(false);
-      setHybridTrainingState(null);
       setIsUsingBackgroundWorker(false);
       isUsingBackgroundWorkerRef.current = false;
     }
@@ -1639,9 +1417,10 @@ export const useTFModel = ({
   const createReturnObject = () => {
     const workerFlag = isUsingBackgroundWorker;
     const hybridFlag = isHybridTraining;
-    const mode = workerFlag ? "CPU Worker" : "GPU Main Thread";
+    const mode = workerFlag ? "CPU Worker" : (tf.getBackend() || "initializing") + " main thread";
 
     return {
+      workerStatus,
       model: modelRef.current,
       status,
       prediction,

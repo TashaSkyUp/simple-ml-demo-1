@@ -313,18 +313,6 @@ If you encounter persistent issues:
 - Load pre-built architectures
 - Share configurations with others
 
-### API Integration
-
-The application supports Google Gemini AI for:
-- Architecture suggestions
-- Performance insights
-- Training recommendations
-
-Configure your API key in `.env.local`:
-```env
-VITE_GEMINI_API_KEY=your_api_key_here
-```
-
 ## Conclusion
 
 The Interactive CNN Trainer provides powerful tools for learning and experimenting with convolutional neural networks. The drag-and-drop interface and reshape layer functionality make it easy to:

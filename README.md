@@ -1,3 +1,9 @@
+# Interactive CNN Trainer
+
+Train a two-class convolutional neural network in the browser. Draw two different shapes or capture camera samples, label each class, set the batch size to 1 and select **Train**. Inspect the loss graph and try a new drawing. Two samples demonstrate the workflow. Collect varied examples to evaluate predictions.
+
+For authorized local use, follow [Setup](docs/SETUP.md). See [session files and privacy](docs/SESSION_MANAGEMENT.md), [worker training](docs/WEB_WORKER_TRAINING.md) and [verification](tests/README.md).
+
 # ⚠️ PROPRIETARY SOFTWARE - NOT FOR COMMERCIAL USE ⚠️
 
 ## COPYRIGHT NOTICE

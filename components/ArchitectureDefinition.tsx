@@ -6,7 +6,6 @@ import type {
   DropoutLayerConfig,
   ActivationLayerConfig,
   DenseLayerConfig,
-  FlattenLayerConfig,
   ReshapeLayerConfig,
 } from "../types";
 import { LayerType, ActivationFunction, PoolingType } from "../types";
@@ -44,34 +43,6 @@ export const ArchitectureDefinition: React.FC<ArchitectureDefinitionProps> = ({
       return defaultValue;
     }
     return Math.max(min, Math.min(max, parsed));
-  };
-
-  const handleFloatInput = (
-    value: string,
-    defaultValue: number = 0.1,
-    min: number = 0,
-    max: number = 1,
-  ): number => {
-    const parsed = parseFloat(value);
-    if (isNaN(parsed)) {
-      return defaultValue;
-    }
-    return Math.max(min, Math.min(max, parsed));
-  };
-
-  const validateReshapeBasic = (
-    targetShape: number[],
-  ): { isValid: boolean; message: string } => {
-    const totalElements = targetShape.reduce((acc, dim) => acc * dim, 1);
-
-    if (totalElements <= 0) {
-      return { isValid: false, message: "All dimensions must be positive" };
-    }
-
-    return {
-      isValid: true,
-      message: `Shape: [${targetShape.join(", ")}] = ${totalElements} elements`,
-    };
   };
 
   const handleDragStart = (
@@ -143,7 +114,6 @@ export const ArchitectureDefinition: React.FC<ArchitectureDefinitionProps> = ({
     e.preventDefault();
 
     const touch = e.touches[0];
-    const deltaY = touch.clientY - touchStartRef.current.y;
 
     // Find which layer we're hovering over
     const elements = document.querySelectorAll("[data-layer-index]");

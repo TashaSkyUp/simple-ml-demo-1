@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test('camera functionality test', async ({ page }) => {
   // Navigate to the app
-  await page.goto('http://localhost:5173');
+  await page.goto('./');
 
   // Click on the "Camera" input method
   await page.click('text=Camera');
@@ -15,6 +15,6 @@ test('camera functionality test', async ({ page }) => {
   await expect(cameraView).toBeVisible();
   await expect(cameraView).toHaveJSProperty('readyState', 4); // 4 means HAVE_ENOUGH_DATA
 
-  // Take a screenshot
-  await page.screenshot({ path: 'camera-test-screenshot.png' });
+  await page.getByText('Add as Class 0',{exact:true}).click();
+  await expect(page.getByText('Samples (1)',{exact:true})).toBeVisible();
 });

@@ -1,3 +1,6 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 /* Global styles for the Interactive CNN Trainer */
 
 * {

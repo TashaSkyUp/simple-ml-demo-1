@@ -34,7 +34,6 @@ export const LossGraph: React.FC<LossGraphProps> = ({ history }) => {
         const plotHeight = height - padding - padding;
 
         // Determine max loss for scaling, ensure minimum scale for visibility
-        const minDisplayLoss = history.length > 0 ? Math.min(...history) : 0;
         const maxDataLoss = history.length > 0 ? Math.max(...history) : 0.25;
         const maxLoss = Math.max(0.25, maxDataLoss); // Ensure a minimum y-axis height, can be dynamic too
 

@@ -83,7 +83,7 @@ const initializeTensorFlow = async () => {
 };
 
 // Map activation functions to match main thread
-const mapActivationFunction = (activation?: ActivationFunction): string => {
+const mapActivationFunction = (activation?: ActivationFunction) => {
   switch (activation) {
     case ActivationFunction.ReLU:
       return "relu";
@@ -91,8 +91,8 @@ const mapActivationFunction = (activation?: ActivationFunction): string => {
       return "sigmoid";
     case ActivationFunction.Tanh:
       return "tanh";
-    case ActivationFunction.SoftMax:
-      return "softmax";
+    case ActivationFunction.Linear:
+      return "linear";
     default:
       return "relu";
   }
@@ -180,7 +180,7 @@ const buildModel = (layers: LayerConfig[]): tf.Sequential => {
         break;
 
       default:
-        console.warn(`Unknown layer type: ${layerConfig.type}`);
+        console.warn(`Unknown layer type`);
         break;
     }
   }
@@ -359,7 +359,7 @@ self.onmessage = async (event: MessageEvent<TrainingWorkerMessage>) => {
           console.log("✅ Model built and compiled successfully in worker");
         } catch (modelError) {
           console.error("❌ Model building failed:", modelError);
-          throw new Error(`Model building failed: ${modelError.message}`);
+          throw new Error(`Model building failed: ${String(modelError)}`);
         }
 
         self.postMessage({
@@ -382,6 +382,12 @@ self.onmessage = async (event: MessageEvent<TrainingWorkerMessage>) => {
         console.log(
           ` Starting training: ${numEpochs} epochs, batch size: ${batchSize}`,
         );
+        if (!payload.modelWeights) throw new Error("Missing model state");
+        model?.dispose();
+        model = buildModel(payload.layers);
+        compileModel(model, payload.learningRate);
+        const weights = payload.modelWeights.map((w: SerializedWeight) => tf.tensor(w.data, w.shape));
+        try { model.setWeights(weights); } finally { tf.dispose(weights); }
         await trainModel(trainingData, numEpochs, batchSize);
         break;
 

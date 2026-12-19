@@ -121,3 +121,6 @@ Temporary Items
 *.temp
 temp/
 tmp/
+
+test-results/
+playwright-report/
